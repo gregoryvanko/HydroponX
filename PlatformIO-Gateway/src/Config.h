@@ -24,7 +24,7 @@ constexpr uint8_t CONFIG_PIN_RELAY1 = 32;
 constexpr uint8_t CONFIG_PIN_RELAY2 = 33;
 
 // ── Série ─────────────────────────────────────────────────────────────────────
-constexpr uint32_t CONFIG_BAUDRATE = 9600;
+constexpr uint32_t CONFIG_BAUDRATE = 115200;
 
 // ── MQTT Topics ───────────────────────────────────────────────────────────────
 constexpr const char* CONFIG_TOPIC_waterTemp    = "hydro1/waterTemp";

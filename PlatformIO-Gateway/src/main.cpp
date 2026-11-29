@@ -145,4 +145,8 @@ void loop() {
     traiterCanMsg(rxMessage);
   }
   surveillerCan(recu);
+
+  // Laisse respirer les autres tâches du cœur 1 (la boucle tournait à 100 %).
+  // La file de réception CAN (5 messages) suffit largement à 1 ms près.
+  delay(1);
 }

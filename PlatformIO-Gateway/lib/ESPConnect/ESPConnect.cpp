@@ -437,6 +437,9 @@ void ESPConnect::startPortal() {
 void ESPConnect::startStation() {
   WiFi.setHostname(deviceName().c_str());
   WiFi.mode(WIFI_STA);
+  // Pas de veille du modem : en veille, l'ESP32 rate des trames (requêtes ARP
+  // diffusées notamment) et devient injoignable plusieurs secondes d'affilée.
+  WiFi.setSleep(false);
   WiFi.setAutoReconnect(false);  // la reconnexion est gérée par handleWifi()
   _attempt = 0;
   beginConnectAttempt();
@@ -1141,8 +1144,11 @@ bool ESPConnect::unsubscribe(const String &topic) {
 
 bool ESPConnect::rawPublish(const String &topic, const String &payload, bool retain, uint8_t qos) {
   if (!_mqtt || !isMqttConnected()) return false;
-  return esp_mqtt_client_publish(_mqtt, topic.c_str(), payload.c_str(), payload.length(), qos > 2 ? 2 : qos,
-                                 retain) >= 0;
+  // Mise en file : l'envoi est fait par la tâche esp-mqtt. esp_mqtt_client_publish
+  // écrirait sur le socket depuis loop(), qui resterait bloquée jusqu'à
+  // network_timeout_ms (10 s) à chaque publication si le réseau est lent.
+  return esp_mqtt_client_enqueue(_mqtt, topic.c_str(), payload.c_str(), payload.length(), qos > 2 ? 2 : qos,
+                                 retain, true) >= 0;
 }
 
 bool ESPConnect::publish(const String &topic, const String &payload, bool retain, uint8_t qos) {
