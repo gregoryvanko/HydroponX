@@ -15,8 +15,9 @@ PlatformIO-Gateway/
 ├── platformio.ini              Carte, framework, vitesse série, dépendances, env OTA
 ├── secrets.ini.example         Modèle de secrets.ini (mot de passe et adresse OTA, ignoré par git)
 ├── src/
-│   ├── main.cpp                Programme principal : setup() / loop(), routage CAN ↔ MQTT
-│   └── Config.h                Nom d'appareil, broches, topics MQTT, débit et IDs CAN
+│   ├── main.cpp                Programme principal : setup() / loop(), routage CAN ↔ MQTT, tableau de bord
+│   ├── WebPage.h               Page HTML/JS du tableau de bord (servie sur "/")
+│   └── Config.h                Nom d'appareil, broches, topics MQTT, débit et IDs CAN, NTP
 └── lib/                        Bibliothèques locales (une classe par dossier)
     ├── CANManager/             CANManager.h / .cpp        → bus CAN (TWAI)
     ├── ESPConnect/             ESPConnect.h / .cpp        → Wi-Fi (portail captif) + client MQTT
@@ -78,6 +79,8 @@ L'identifiant de la trame détermine son décodage et le topic de publication :
 | `0x103` | `decodeFloat` | `hydro1/waterLevel`   | distance en cm, 2 décimales |
 | `0x104` | `decodeBool`  | `hydro1/waterPresent` | `1` ou `0`                  |
 
+À chaque trame `0x103`, si les niveaux haut et bas de la cuve sont configurés (voir [Remplissage de la cuve](#remplissage-de-la-cuve)), le remplissage est aussi publié sur `hydro1/waterLevelPct` : un entier de `0` à `100`. Il est également republié dès qu'une nouvelle configuration est enregistrée.
+
 Les messages sont publiés en QoS 0, non retenus, uniquement si le broker est connecté. Un ID inconnu est simplement signalé sur le port série.
 
 > Remarques : les valeurs sont relayées telles quelles. La conductivité est calculée en µS/cm par le Module Capteur, le niveau est une distance capteur → surface (et non un pourcentage), et les valeurs d'erreur des capteurs (`-127` pour la température, `-1` pour le sonar) sont publiées sans filtrage.
@@ -101,6 +104,41 @@ Tout autre topic sous `hydro1/cmd/` est ignoré.
 | `hydro1/status` | `offline` | Publié par le broker (Last Will) à la perte de connexion |
 
 Ce topic est géré par ESPConnect : `<nom d'appareil>/status`.
+
+### Tableau de bord web
+Une fois connecté au Wi-Fi, l'ESP32 sert un tableau de bord sur **http://&lt;ip-esp32&gt;/** (la page de statut reste sur `/status`). Écrit en JavaScript sans bibliothèque ([`src/WebPage.h`](src/WebPage.h)), il affiche :
+
+- la dernière valeur de chaque capteur reçue par CAN, avec sa date et heure de réception ;
+- l'état de la connexion au broker MQTT (connecté, connexion…, erreur, désactivé) ;
+- la date et l'heure du dernier message CAN et l'état de la réception (capteur OK / muet après 3 min) ;
+- l'état des deux relais, avec un bouton pour les démarrer ou les arrêter ;
+- la température et la conductivité de l'eau sous forme de jauges en demi-arc, chacune entre un min et un max configurables (l'arc passe en rouge hors plage) ;
+- une section **Configuration** avec trois cartes : *Niveau eau* (niveau mesuré, pourcentage de remplissage et réglage des niveaux haut et bas) , *Température eau* et *Conductivité eau* (valeur mesurée et réglage du min/max de la jauge).
+
+#### Remplissage de la cuve
+Le sonar est en haut de la cuve et mesure la distance jusqu'à la surface de l'eau. On règle deux distances :
+
+- **niveau haut** : distance mesurée quand la cuve est pleine (la plus petite) ;
+- **niveau bas** : distance mesurée quand la cuve est vide (la plus grande).
+
+Remplissage (%) = (niveau bas − distance mesurée) / (niveau bas − niveau haut) × 100, borné entre 0 et 100. Les deux valeurs sont enregistrées en NVS (espace `hydro_cfg`, clés `lvlHigh` et `lvlLow`) et rechargées au démarrage. La page envoie `config:<haut>:<bas>` ; l'ESP32 vérifie les valeurs (entre 0 et 500 cm, bas > haut) et répond au seul client demandeur par `{"cfgResult":true|false,"cfgMessage":"…"}`.
+
+#### Jauges de température et de conductivité
+La plage de chaque jauge (min et max, max > min) est réglée dans sa carte de configuration et enregistrée en NVS (espace `hydro_cfg`), puis rechargée au démarrage :
+
+| Jauge | Bornes de saisie | Clés NVS | Commande WebSocket | `cfgTarget` |
+|---|---|---|---|---|
+| Température | -20 à 80 °C | `tMin`, `tMax` | `tempcfg:<min>:<max>` | `temp` |
+| Conductivité | 0 à 10000 µS/cm | `ecMin`, `ecMax` | `eccfg:<min>:<max>` | `ec` |
+
+La réponse a la même forme que pour les niveaux (`{"cfgResult":…,"cfgTarget":…,"cfgMessage":"…"}`, `cfgTarget` valant `level` pour les niveaux). Tant que la plage n'est pas configurée, la jauge affiche la valeur sans arc.
+
+Les mises à jour arrivent en direct par le WebSocket `/ws` : l'ESP32 diffuse l'état complet (JSON) à chaque message CAN, changement de relais (depuis la page ou MQTT), changement de la connexion au broker ou changement d'état de la réception. La page envoie `get` à la connexion, `config:<haut>:<bas>`, `tempcfg:<min>:<max>` et `eccfg:<min>:<max>` pour la configuration, puis `relay1:on`, `relay1:off`, `relay2:on`, `relay2:off`. Elle se reconnecte seule si la liaison est perdue.
+
+Les mesures ne sont gardées qu'en mémoire : après un redémarrage, la page affiche « — » jusqu'à la prochaine trame (au plus 60 s).
+
+### Heure (NTP)
+Dès que le Wi-Fi est connecté, l'heure est synchronisée par NTP (`be.pool.ntp.org`, puis `pool.ntp.org`) sur le fuseau de Bruxelles (CET/CEST, heure d'été automatique). Tant que l'heure n'est pas synchronisée, les réceptions ne sont pas horodatées et la page l'indique.
 
 ---
 
@@ -199,3 +237,10 @@ pio run -e esp32dev_ota -t upload
 ```
 
 Le mDNS n'est pas activé : `ota_host` doit être l'adresse IP de l'ESP32 ou le nom que lui donne le DNS du routeur (`hydro1`).
+
+### Table de partitions
+Le firmware utilise la table `min_spiffs.csv` (`board_build.partitions` dans `platformio.ini`) : deux emplacements d'application de 1,875 Mo (OTA conservé) au lieu de 1,25 Mo avec la table par défaut. Le système de fichiers SPIFFS, inutilisé, passe de 1,4 Mo à 128 Ko. Le firmware occupe ainsi environ 57 % de l'emplacement au lieu de 86 %.
+
+La NVS (Wi-Fi, MQTT, niveaux de la cuve, plages des jauges) garde la même adresse et la même taille : la configuration est conservée lors du passage à cette table.
+
+> **Important** : l'OTA ne réécrit pas la table de partitions. Après un changement de table, le premier téléversement doit se faire **par USB** (`pio run -t upload`) ; les suivants peuvent de nouveau passer par l'OTA.

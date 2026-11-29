@@ -165,6 +165,7 @@ Le préfixe `hydro1` correspond au nom d'appareil du Gateway (`CONFIG_DEVICE_NAM
 | `hydro1/waterEc`      | `1850.00`  | Conductivité (µS/cm)                                            |
 | `hydro1/waterLevel`   | `34.20`    | Distance capteur → surface de l'eau (cm)                        |
 | `hydro1/waterPresent` | `1`        | Retour d'eau présent (`1`) ou absent (`0`)                      |
+| `hydro1/waterLevelPct`| `57`       | Remplissage de la cuve (%, entier 0–100), si les niveaux haut/bas sont configurés |
 | `hydro1/status`       | `online`   | État du Gateway : `online` (retenu, toutes les 60 s) ou `offline` (Last Will) |
 | `hydro1/error`        | `OK`       | `CAN_TIMEOUT: aucun message du capteur` ou `OK` (retenu)        |
 

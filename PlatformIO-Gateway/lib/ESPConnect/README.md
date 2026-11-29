@@ -127,7 +127,7 @@ puis `pio run -e az-delivery-devkit-v4_ota -t upload`.
 - Au début du téléversement, l'ESP32 publie `offline`, ferme la connexion MQTT et les WebSockets, puis redémarre sur le nouveau firmware. En cas d'échec, la connexion MQTT est relancée.
 - La progression (par paliers de 10 %) et les erreurs (mot de passe refusé, espace insuffisant…) apparaissent dans le journal série.
 - La page `/status` indique si l'OTA est actif, son port et la présence d'un mot de passe.
-- La table de partitions doit comporter deux emplacements d'application (cas de la table par défaut de l'ESP32).
+- La table de partitions doit comporter deux emplacements d'application (cas de la table par défaut de l'ESP32 et de `min_spiffs.csv`).
 
 ### Page de statut
 
