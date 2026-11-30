@@ -1,11 +1,10 @@
 # HydroponX
 
 HydroponX est un système de supervision et de pilotage d'une culture hydroponique.
-Il est composé de deux modules électroniques basés sur des microcontrôleurs **ESP32**, reliés entre eux par un **bus CAN**, et d'une application **Node-RED** qui affiche les mesures, envoie des alertes et permet de commander les pompes à distance.
+Il est composé de deux modules électroniques basés sur des microcontrôleurs **ESP32**, reliés entre eux par un **bus CAN**.
 
 - **Module Capteur** : mesure l'état de l'eau du réservoir (température, conductivité, niveau, retour d'eau) et envoie ces mesures toutes les minutes sur le bus CAN.
-- **Module Gateway** : relaie les mesures reçues sur le bus CAN vers un broker **MQTT** (via Wi-Fi) et pilote deux relais (pompes) à partir de commandes MQTT.
-- **Node-RED** : s'abonne aux topics MQTT, affiche un tableau de bord (jauges, graphiques, état), envoie des notifications **Telegram** et publie les commandes des relais.
+- **Module Gateway** : relaie les mesures reçues sur le bus CAN vers un broker **MQTT** (via Wi-Fi), pilote deux relais (pompes) à partir de commandes MQTT et sert un **tableau de bord web** (mesures, remplissage de la cuve, configuration).
 
 ---
 
@@ -17,7 +16,6 @@ Il est composé de deux modules électroniques basés sur des microcontrôleurs 
 - [Module Gateway](#module-gateway)
 - [Bus CAN](#bus-can)
 - [Topics MQTT](#topics-mqtt)
-- [Node-RED](#node-red)
 - [Mise en route](#mise-en-route)
 - [Licence](#licence)
 
@@ -33,15 +31,12 @@ Il est composé de deux modules électroniques basés sur des microcontrôleurs 
                              │ Bus CAN 500 kbit/s (toutes les 60 s)
  ┌───────────────────────────┴────────────────────────────┐
  │ Module Gateway (ESP32) ── Relais 1 / Relais 2 (pompes) │
+ │ Tableau de bord web (http://<ip-esp32>/)               │
  └───────────────────────────┬────────────────────────────┘
                              │ Wi-Fi · MQTT (hydro1/…)
                      ┌───────┴───────┐
                      │  Broker MQTT  │
-                     └───────┬───────┘
-                             │
-             ┌───────────────┴────────────────┐
-             │ Node-RED : dashboard, Telegram │
-             └────────────────────────────────┘
+                     └───────────────┘
 ```
 
 ---
@@ -53,7 +48,6 @@ Il est composé de deux modules électroniques basés sur des microcontrôleurs 
 | [`PlatformIO-Capteur/`](PlatformIO-Capteur/README.md) | Firmware PlatformIO du Module Capteur (voir son README pour le détail du code) |
 | [`PlatformIO-Gateway/`](PlatformIO-Gateway/README.md) | Firmware PlatformIO du Module Gateway (voir son README) |
 | [`PlatformIO-Gateway/lib/ESPConnect/`](PlatformIO-Gateway/lib/ESPConnect/README.md) | Bibliothèque Wi-Fi (portail captif), MQTT et OTA utilisée par le Gateway |
-| [`NodeRed/`](NodeRed) | Flows Node-RED (`data/flows.json`), réglages, dépendances et modèle de variables d'environnement (`.envTemp`) |
 | [`Assets/Images/`](Assets/Images) | Schémas d'architecture, pinout de l'ESP32, photo du montage |
 | `HydroponX.code-workspace` | Espace de travail VS Code regroupant les projets |
 
@@ -65,8 +59,8 @@ Il est composé de deux modules électroniques basés sur des microcontrôleurs 
 2. Le Module Gateway décode chaque trame selon son identifiant et publie la valeur sur le topic MQTT correspondant (`hydro1/waterTemp`, `hydro1/waterEc`, …).
 3. Si le Gateway ne reçoit plus aucune trame CAN pendant **3 minutes**, il publie une erreur (retenue) sur `hydro1/error`, puis `OK` lorsque les trames reviennent.
 4. Le Gateway publie aussi son état `online` / `offline` (Last Will) sur `hydro1/status`.
-5. Node-RED reçoit tous les messages `hydro1/#`, met à jour le tableau de bord et prévient par Telegram en cas d'arrêt du flux d'eau, de changement d'état du Gateway ou d'absence de mesure.
-6. Les boutons du tableau de bord publient `1` / `0` sur `hydro1/cmd/out1` et `hydro1/cmd/out2` ; le Gateway enclenche ou coupe le relais correspondant.
+5. Le tableau de bord web du Gateway affiche les dernières mesures et le remplissage de la cuve.
+6. Une publication de `1` / `0` sur `hydro1/cmd/out1` et `hydro1/cmd/out2` enclenche ou coupe le relais correspondant.
 
 ---
 
@@ -89,7 +83,7 @@ Firmware : [`PlatformIO-Capteur`](PlatformIO-Capteur/README.md)
 | Niveau d'eau             | JSN-SR04T (ultrason étanche)         | Distance capteur → surface de l'eau en **cm**, médiane de 9 mesures (`-1` en cas d'échec) |
 | Retour d'eau dans le bac | Capteur de présence d'eau CQRobot    | `true` / `false`                                         |
 
-La conversion de la distance en pourcentage de remplissage est faite dans Node-RED (voir [Configuration du réservoir](#configuration-du-réservoir)).
+La conversion de la distance en pourcentage de remplissage est faite par le Module Gateway (voir [Remplissage de la cuve](PlatformIO-Gateway/README.md#remplissage-de-la-cuve)).
 
 ### Câblage
 | Capteur             | Broche ESP32 | Remarques                          |
@@ -177,56 +171,12 @@ Le préfixe `hydro1` correspond au nom d'appareil du Gateway (`CONFIG_DEVICE_NAM
 
 ---
 
-## Node-RED
-Dossier : [`NodeRed`](NodeRed) — prévu pour l'image Docker officielle de Node-RED (le dossier `data/` est monté sur `/data`).
-
-### Dépendances (`data/package.json`)
-- `@flowfuse/node-red-dashboard` (Dashboard 2) et `@flowfuse/node-red-dashboard-2-ui-led`
-- `node-red-contrib-telegrambot`
-- `node-red-contrib-influxdb`
-
-### Variables d'environnement
-Le fichier [`NodeRed/.envTemp`](NodeRed/.envTemp) sert de modèle : le copier en `.env`, le compléter et le fournir au conteneur Node-RED (par exemple via `env_file` dans docker compose).
-
-| Variable | Utilisation |
-|----------|-------------|
-| `MQTT_URL`, `MQTT_PORT`, `MQTT_USER`, `MQTT_PAASSWORD` | Connexion au broker MQTT |
-| `TELEGRAM_TOKEN`, `TELEGRAM_CHATID` | Bot Telegram et conversation qui reçoit les alertes |
-| `INFLUX_URL`, `INFLUX_TOKEN`, `INFLUX_ORGA`, `INFLUX_BUCKET` | Base InfluxDB (utilisée par l'onglet `SemX`) |
-
-### Onglets du flow (`data/flows.json`)
-| Onglet | Rôle |
-|--------|------|
-| **MQTT Hydro1** | S'abonne à `hydro1/#`, décode le payload, aiguille chaque métrique vers son onglet et affiche l'heure du dernier message. Un topic non géré déclenche un message Telegram. |
-| **Tremperature eau** / **EC eau** | Jauge, graphique (moyenne de 10 mesures, historique de 7 jours) et alerte Telegram si aucune mesure n'arrive pendant 4 minutes. |
-| **Level eau** | Convertit la distance en pourcentage de remplissage, puis jauge, graphique et alerte comme ci-dessus. |
-| **Présence eau** | LED (vert : flux détecté, rouge : arrêté, gris : pas de message depuis 4 min) et notification Telegram à chaque changement. |
-| **Status** | LED d'état du Gateway (`online` / `offline`) et notification Telegram à chaque changement. |
-| **Relay** | Boutons Marche / Arrêt qui publient sur `hydro1/cmd/out1` et `hydro1/cmd/out2`. |
-| **Config** | Lecture et enregistrement des réglages du réservoir dans `/data/MySettings.txt`. |
-| **Telegram** | Mise en forme des messages et file d'envoi (2 messages/s au maximum) vers le bot. |
-| **SemX** | Flow d'un autre projet (`semix/#`) qui enregistre ses mesures dans InfluxDB. |
-
-Le tableau de bord comporte trois pages : **HydroponX** (état et mesures), **Chart** (graphiques) et **Config**.
-
-### Configuration du réservoir
-Le capteur ultrason mesure une distance : plus elle est petite, plus le réservoir est plein. Node-RED la convertit en pourcentage à partir de deux valeurs réglables sur la page **Config** et enregistrées dans `MySettings.txt` :
-
-| Paramètre             | Signification                              | Exemple |
-|-----------------------|--------------------------------------------|---------|
-| `ReservoirNiveauHaut` | Distance mesurée réservoir plein (100 %)   | `22` cm |
-| `ReservoirNiveauBas`  | Distance mesurée réservoir vide (0 %)      | `57` cm |
-
-`niveau % = (NiveauBas − mesure) / (NiveauBas − NiveauHaut) × 100`, borné entre 0 et 100.
-
----
-
 ## Mise en route
 
 ### Prérequis
 - Deux cartes ESP32 (`esp32dev`), deux transceivers CAN SN65HVD230, les capteurs et un module relais décrits ci-dessus.
 - [PlatformIO](https://platformio.org/) (extension VS Code ou CLI).
-- Un broker MQTT et une instance Node-RED (Docker).
+- Un broker MQTT.
 
 ### 1. Module Capteur
 Depuis le dossier `PlatformIO-Capteur` :
@@ -258,13 +208,7 @@ Mises à jour suivantes par le réseau :
 pio run -e esp32dev_ota -t upload
 ```
 
-Au premier démarrage, se connecter au Wi-Fi `HydroponX-Setup` pour choisir le réseau, puis ouvrir `http://<ip-esp32>/status` pour activer et configurer MQTT.
-
-### 3. Node-RED
-1. Copier `NodeRed/.envTemp` en `.env` et renseigner les valeurs.
-2. Monter `NodeRed/data` sur `/data` dans le conteneur Node-RED et lui fournir les variables d'environnement.
-3. Installer les dépendances de `package.json` (gestionnaire de palette ou `npm install` dans `/data`), puis redémarrer Node-RED.
-4. Ouvrir le tableau de bord sur `http://<hôte>:1880/dashboard`.
+Au premier démarrage, se connecter au Wi-Fi `HydroponX-Setup` pour choisir le réseau, puis ouvrir `http://<ip-esp32>/status` pour activer et configurer MQTT. Le tableau de bord est ensuite disponible sur `http://<ip-esp32>/`.
 
 ---
 
